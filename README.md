@@ -1,13 +1,14 @@
 # CrashProof
 
-CrashProof checks whether one order results in exactly one charge when
-a Spring Boot checkout process dies after payment. It retries the same
-synthetic ₹500 order in a fresh JVM and checks the committed PostgreSQL rows.
+CrashProof stops a Spring Boot checkout process at three points and
+retries the same synthetic ₹500 order in a fresh JVM. It checks that
+PostgreSQL holds one paid order and one matching charge, and that the
+retry succeeds.
 
-The original checkout charged ₹500 twice. Checkout now sends the order ID
-as an idempotency key so the fake payment service can return the original
-payment UUID on retry. The [evidence log](docs/evidence-log.md) records
-the results before and after this change.
+The original checkout charged ₹500 twice after a crash between payment
+and saving the payment ID. A second failure left the order paid but
+rejected the retry after a lost confirmation. The
+[evidence log](docs/evidence-log.md) records both failures and their fixes.
 
 ## Run the tests
 
@@ -39,33 +40,40 @@ uses a fresh synthetic order ID and 50,000 paise (₹500).
 The test reads both tables and expects one paid order and one charge with
 matching order IDs, payment IDs and amounts.
 
-## Verify the crash and retry
+## Verify crash recovery
 
-Run the [retry test](src/test/java/dev/crashproof/OrderCrashTest.java)
+Run the [crash tests](src/test/java/dev/crashproof/OrderCrashTest.java)
 from PowerShell with Ubuntu WSL.
 
 ```powershell
-wsl.exe -d Ubuntu -- sh ./mvnw '-Dtest=OrderCrashTest#retryAfterPaymentCrashChargesOrderOnlyOnce' test
+wsl.exe -d Ubuntu -- sh ./mvnw '-Dtest=OrderCrashTest' test
 ```
 
 JUnit keeps PostgreSQL and the fake payment server running while a child JVM
 performs checkout. Each test uses a fresh synthetic order. Only the
 [test launcher](src/test/java/dev/crashproof/support/CheckoutProcess.java)
-can halt the child. It writes the order ID and payment UUID to a temporary
-log just before calling `Runtime.halt(137)`.
+can halt the child. It logs the crash point and order ID, plus the payment
+UUID if available, then calls `Runtime.halt(137)`.
 
-| Checkpoint | Child exit | Order status | Payment ID on order | Committed charges |
-| --- | --- | --- | --- | --- |
-| Normal checkout (separate control) | 0 | PAID | Matches the charge | 1 |
-| First attempt crashes after payment | 137 | PENDING | NULL | 1 |
-| Fresh JVM retries the same order | 0 | PAID | Matches the original charge | 1 |
+JUnit verifies the log marker and exit code 137, then reads PostgreSQL.
+It starts a fresh JVM with the same order ID and amount, disables crash
+injection and checks that the retry exits with code 0.
 
-JUnit matches the first child's logged payment UUID to the committed charge.
-It then launches a second JVM with crash injection off, using the same order
-ID and amount. Checkout can resume only a `PENDING` order with the original
-amount. The retry calls the fake payment service again with the same key.
-The test requires one committed charge and verifies that the paid order
-references the original payment UUID.
+| Crash point | Before retry | After retry |
+| --- | --- | --- |
+| After the order commits, before payment | `PENDING`, no payment ID, zero charges | `PAID`, one ₹500 charge with a matching payment ID |
+| After payment, before saving the payment ID | `PENDING`, no payment ID, one ₹500 charge | `PAID`, still one ₹500 charge with the original payment ID |
+| After saving `PAID`, before returning success | `PAID`, one matching ₹500 charge | Checkout returns the saved payment ID and leaves the order and charge unchanged |
+
+For a `PENDING` order, checkout uses the order ID as the payment
+idempotency key. If the fake service already recorded the charge, it
+returns the original payment UUID. For a `PAID` order, checkout returns
+the UUID saved in PostgreSQL without calling the fake service again.
+Both paths reject a changed amount before sending a payment request.
+The checkout tests count requests per order to verify this behavior.
+
+A separate control verifies that checkout without a crash exits with code 0
+and creates one paid order with one matching charge.
 
 ## Fake payments
 

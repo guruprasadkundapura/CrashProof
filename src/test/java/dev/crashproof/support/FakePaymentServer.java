@@ -7,7 +7,9 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 import static java.nio.charset.StandardCharsets.US_ASCII;
@@ -17,6 +19,7 @@ public final class FakePaymentServer implements AutoCloseable {
 
     private final HttpServer server;
     private final JdbcTemplate jdbc;
+    private final Map<String, Integer> chargeRequests = new ConcurrentHashMap<>();
 
     public FakePaymentServer(JdbcTemplate jdbc) throws IOException {
         this.jdbc = jdbc;
@@ -27,6 +30,10 @@ public final class FakePaymentServer implements AutoCloseable {
 
     public URI chargesUri() {
         return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/charges/");
+    }
+
+    public int chargeRequestsFor(String orderId) {
+        return chargeRequests.getOrDefault(orderId, 0);
     }
 
     private void charge(HttpExchange exchange) throws IOException {
@@ -42,6 +49,8 @@ public final class FakePaymentServer implements AutoCloseable {
                 exchange.sendResponseHeaders(400, -1);
                 return;
             }
+            String orderId = path.group(1);
+            chargeRequests.merge(orderId, 1, Integer::sum);
 
             // Read one byte beyond the longest positive long to reject oversized bodies.
             String body = new String(exchange.getRequestBody().readNBytes(20), US_ASCII);
@@ -62,7 +71,6 @@ public final class FakePaymentServer implements AutoCloseable {
                 return;
             }
 
-            String orderId = path.group(1);
             // The unique key decides which request creates the charge. Unkeyed requests stay independent.
             var ids = jdbc.queryForList("""
                     INSERT INTO charges (order_id, amount_paise, idempotency_key) VALUES (?, ?, ?)

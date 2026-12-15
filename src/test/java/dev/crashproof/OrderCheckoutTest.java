@@ -2,6 +2,7 @@ package dev.crashproof;
 
 import dev.crashproof.order.OrderRepository;
 import dev.crashproof.order.OrderService;
+import dev.crashproof.support.FakePaymentServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -30,6 +31,9 @@ class OrderCheckoutTest {
     @Autowired
     OrderRepository repository;
 
+    @Autowired
+    FakePaymentServer payments;
+
     @Test
     void checkoutCreatesOnePaidOrderAndOneMatchingCharge() throws Exception {
         String orderId = "ORD-" + UUID.randomUUID();
@@ -41,7 +45,7 @@ class OrderCheckoutTest {
     @Transactional
     void pendingOrderSurvivesCallerRollback() {
         String orderId = "ORD-" + UUID.randomUUID();
-        repository.createOrResumePending(orderId, 50_000L);
+        repository.prepareCheckout(orderId, 50_000L);
         TestTransaction.flagForRollback();
         TestTransaction.end();
 
@@ -54,7 +58,7 @@ class OrderCheckoutTest {
     @Test
     void resumesPendingOrderWithOriginalAmount() throws Exception {
         String orderId = "ORD-" + UUID.randomUUID();
-        repository.createOrResumePending(orderId, 50_000L);
+        repository.prepareCheckout(orderId, 50_000L);
 
         UUID paymentId = orders.checkout(orderId, 50_000L);
 
@@ -64,10 +68,11 @@ class OrderCheckoutTest {
     @Test
     void rejectsChangedAmountBeforeCharging() {
         String orderId = "ORD-" + UUID.randomUUID();
-        repository.createOrResumePending(orderId, 50_000L);
+        repository.prepareCheckout(orderId, 50_000L);
 
         assertThrows(IllegalStateException.class, () -> orders.checkout(orderId, 60_000L));
 
+        assertEquals(0, payments.chargeRequestsFor(orderId));
         assertEquals(0, jdbc.queryForObject(
                 "SELECT count(*) FROM charges WHERE order_id = ?", Integer.class, orderId));
         assertEquals(1, jdbc.queryForObject("""
@@ -77,12 +82,24 @@ class OrderCheckoutTest {
     }
 
     @Test
-    void rejectsAlreadyPaidOrderBeforeChargingAgain() throws Exception {
+    void paidRetryReturnsOriginalPaymentIdWithoutAnotherRequest() throws Exception {
         String orderId = "ORD-" + UUID.randomUUID();
         UUID paymentId = orders.checkout(orderId, 50_000L);
 
-        assertThrows(IllegalStateException.class, () -> orders.checkout(orderId, 50_000L));
+        assertEquals(paymentId, orders.checkout(orderId, 50_000L));
 
+        assertEquals(1, payments.chargeRequestsFor(orderId));
+        assertPaidOnce(orderId, paymentId);
+    }
+
+    @Test
+    void rejectsChangedAmountForPaidOrderWithoutAnotherRequest() throws Exception {
+        String orderId = "ORD-" + UUID.randomUUID();
+        UUID paymentId = orders.checkout(orderId, 50_000L);
+
+        assertThrows(IllegalStateException.class, () -> orders.checkout(orderId, 60_000L));
+
+        assertEquals(1, payments.chargeRequestsFor(orderId));
         assertPaidOnce(orderId, paymentId);
     }
 

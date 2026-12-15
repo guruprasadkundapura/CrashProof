@@ -49,6 +49,22 @@ class OrderCrashTest {
     }
 
     @Test
+    void retryAfterPendingCrashCreatesOnePaidOrderAndOneCharge() throws Exception {
+        String orderId = "ORD-" + UUID.randomUUID();
+        String log = runCheckout(orderId, Mode.CRASH_AFTER_PENDING, 137);
+
+        String marker = "AFTER_PENDING " + orderId;
+        assertTrue(log.lines().anyMatch(marker::equals), "Missing crash point in child output.\n" + log);
+        assertPendingOrder(orderId);
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT count(*) FROM charges WHERE order_id = ?", Integer.class, orderId));
+
+        runCheckout(orderId, Mode.NORMAL, 0);
+
+        assertEquals(singleChargeId(orderId), paidOrderPaymentId(orderId));
+    }
+
+    @Test
     void crashAfterPaymentLeavesOneChargeAndAPendingOrder() throws Exception {
         String orderId = "ORD-" + UUID.randomUUID();
         crashAfterPayment(orderId);
@@ -73,17 +89,39 @@ class OrderCrashTest {
         assertEquals(originalPaymentId, recordedPaymentId, "The paid order should reference the original charge");
     }
 
+    @Test
+    void retryAfterPaidCrashReturnsOriginalPaymentId() throws Exception {
+        String orderId = "ORD-" + UUID.randomUUID();
+        String log = runCheckout(orderId, Mode.CRASH_AFTER_PAID, 137);
+        UUID originalPaymentId = singleChargeId(orderId);
+        assertEquals(originalPaymentId, paidOrderPaymentId(orderId));
+        String marker = "AFTER_PAID " + orderId + " " + originalPaymentId;
+        assertTrue(log.lines().anyMatch(marker::equals), "Missing crash point in child output.\n" + log);
+
+        var retry = runCheckout(orderId, Mode.NORMAL);
+
+        // Check committed state even if the retry failed to return a result.
+        assertEquals(originalPaymentId, singleChargeId(orderId));
+        assertEquals(originalPaymentId, paidOrderPaymentId(orderId));
+        assertEquals(0, retry.exitCode(), retry.log());
+        String success = "CHECKOUT_SUCCESS " + orderId + " " + originalPaymentId;
+        assertTrue(retry.log().lines().anyMatch(success::equals), "Expected " + success + "\n" + retry.log());
+    }
+
     private UUID crashAfterPayment(String orderId) throws IOException, InterruptedException {
         String log = runCheckout(orderId, Mode.CRASH_AFTER_PAYMENT, 137);
         UUID paymentId = singleChargeId(orderId);
         String marker = "AFTER_PAYMENT " + orderId + " " + paymentId;
         assertTrue(log.lines().anyMatch(marker::equals), "Missing crash point in child output.\n" + log);
+        assertPendingOrder(orderId);
+        return paymentId;
+    }
 
+    private void assertPendingOrder(String orderId) {
         assertEquals(1, jdbc.queryForObject("""
                 SELECT count(*) FROM orders
                 WHERE order_id = ? AND amount_paise = 50000 AND status = 'PENDING' AND payment_id IS NULL
                 """, Integer.class, orderId));
-        return paymentId;
     }
 
     private UUID paidOrderPaymentId(String orderId) {
@@ -103,6 +141,14 @@ class OrderCrashTest {
 
     private String runCheckout(String orderId, Mode mode, int expectedExit)
             throws IOException, InterruptedException {
+        var result = runCheckout(orderId, mode);
+        assertEquals(expectedExit, result.exitCode(), result.log());
+        return result.log();
+    }
+
+    private record CheckoutResult(int exitCode, String log) {}
+
+    private CheckoutResult runCheckout(String orderId, Mode mode) throws IOException, InterruptedException {
         Path output = Files.createTempFile(logs, "checkout-", ".log");
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         String classpath = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
@@ -119,9 +165,7 @@ class OrderCrashTest {
             if (!child.waitFor(60, TimeUnit.SECONDS)) {
                 fail("Checkout timed out. Child output follows.\n" + Files.readString(output));
             }
-            String log = Files.readString(output);
-            assertEquals(expectedExit, child.exitValue(), log);
-            return log;
+            return new CheckoutResult(child.exitValue(), Files.readString(output));
         } finally {
             if (child.isAlive()) {
                 child.destroyForcibly().waitFor(5, TimeUnit.SECONDS);
