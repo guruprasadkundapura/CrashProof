@@ -1,0 +1,39 @@
+name: CrashProof CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Run the test suite
+        run: ./mvnw -B -ntp clean test
+
+      - name: Check that the recovery report is nonempty
+        run: test -s target/crashproof/index.html
+
+      - name: Upload the recovery report
+        uses: actions/upload-artifact@v7
+        with:
+          name: crashproof-report
+          path: target/crashproof/index.html
+          if-no-files-found: error
+          retention-days: 7
