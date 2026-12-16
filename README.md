@@ -28,6 +28,46 @@ The [test setup](src/test/java/dev/crashproof/TestServices.java) starts a
 disposable PostgreSQL 17 database and a local fake payment server. No
 external database, payment credentials or customer data is needed.
 
+## View the recovery timelines
+
+After running the full suite, open `target/crashproof/index.html` in a
+browser with JavaScript enabled. The report works offline. Select a crash
+point at the top to see the timeline, rule results and IDs for that run.
+
+Under **After payment**, select **Broken checkout** or **Fixed checkout**.
+Both runs stop after the first ₹500 charge commits. Both retries exit
+successfully. The payment records reveal the difference.
+
+| Checkout | Payment requests | Charges | Total charged | Payment ID on the order |
+| --- | ---: | ---: | ---: | --- |
+| Broken, without a key | 2 | 2 | ₹1,000 | Second payment |
+| Fixed, using the order ID as the key | 2 | 1 | ₹500 | Original payment |
+
+The [unkeyed client](src/test/java/dev/crashproof/support/UnkeyedPaymentClient.java)
+runs only in the broken sample's two child JVMs. Each sample uses a
+separate synthetic order. The broken sample's JUnit test passes only
+when it reproduces the two distinct charges. Its timeline shows the
+three failed business rules. The fixed test still requires one charge.
+
+The fixed checkout covers all three crash points.
+
+| Crash point | What the retry does | Payment requests across both attempts |
+| --- | --- | --- |
+| Before payment | Resumes the pending order and makes the first charge | 1 |
+| After payment | Sends the same key and recovers the original charge | 2 |
+| After saving PAID | Returns the payment ID saved on the order | 1 |
+
+**Replay timeline** steps through six recorded events at a fixed pace.
+The displayed times are actual offsets from the first JVM launch. The
+test observes the crash when that JVM exits and records the restart when
+it launches the retry. Switching scenarios stops playback. **Run details**
+shows the synthetic order ID and the payment IDs for the selected run.
+
+`OrderCrashTest` clears the previous report when it starts. The report
+includes only retries verified in that invocation. Running a single retry
+test produces a single scenario. Check JUnit output for failures. Maven
+`clean` removes the report and Git ignores it.
+
 ## Sample checkout
 
 The [checkout test](src/test/java/dev/crashproof/OrderCheckoutTest.java)
@@ -59,7 +99,7 @@ JUnit verifies the log marker and exit code 137, then reads PostgreSQL.
 It starts a fresh JVM with the same order ID and amount, disables crash
 injection and checks that the retry exits with code 0.
 
-| Crash point | Before retry | After retry |
+| Crash point | Before retry | After retry in the fixed checkout |
 | --- | --- | --- |
 | After the order commits, before payment | `PENDING`, no payment ID, zero charges | `PAID`, one ₹500 charge with a matching payment ID |
 | After payment, before saving the payment ID | `PENDING`, no payment ID, one ₹500 charge | `PAID`, still one ₹500 charge with the original payment ID |
