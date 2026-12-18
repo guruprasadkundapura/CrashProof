@@ -126,6 +126,7 @@
     #comparison small, #comparison strong { grid-area: auto }
     #comparison small { font-size: 12px }
     .grid { grid-template-columns: minmax(0,1fr) }
+    ol li { scroll-margin-block: 12px }
     .hero { flex-direction: column; align-items: start; gap: 16px }
     main { padding-block: 23px }
     .total .art { max-width: 170px }
@@ -342,16 +343,24 @@
   const choices = document.querySelectorAll('nav button:not([hidden])');
   const replay = document.querySelector('#replay');
   const events = document.querySelector('#events');
+  const singleColumn = window.matchMedia('(max-width: 820px)');
   let timer;
-  function showThrough(index) {
+  function showThrough(index, follow = false) {
     Array.from(events.children).forEach((event, i) => event.style.opacity = i > index ? '0.22' : '1');
+    if (follow && singleColumn.matches) {
+      events.children[index].scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    }
     const done = index === events.children.length - 1;
     replay.querySelector('span').textContent = done ? 'Replay timeline' : 'Show all events';
-    timer = done ? null : setTimeout(() => showThrough(index + 1), 850);
+    timer = done ? null : setTimeout(() => showThrough(index + 1, follow), 850);
   }
   replay.addEventListener('click', () => {
-    clearTimeout(timer);
-    showThrough(timer ? events.children.length - 1 : 0);
+    if (timer) {
+      clearTimeout(timer);
+      showThrough(events.children.length - 1);
+    } else {
+      showThrough(0, true);
+    }
   });
 
   function text(selector, value) {
