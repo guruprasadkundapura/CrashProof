@@ -23,10 +23,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class OrderCrashTest extends CheckoutHarness {
     private final RecoveryReport report = new RecoveryReport();
     private final Path reportFile = Path.of("target", "crashproof", "index.html");
+    private final Path reproducerFile = reportFile.resolveSibling("DoubleChargeReproTest.java");
 
     @BeforeAll
-    void clearPreviousReport() throws IOException {
+    void clearPreviousOutputs() throws IOException {
         Files.deleteIfExists(reportFile);
+        Files.deleteIfExists(reproducerFile);
     }
 
     @AfterAll
@@ -109,11 +111,7 @@ class OrderCrashTest extends CheckoutHarness {
                 """, Integer.class, orderId, originalPaymentId, retryPaymentId));
         var totals = totalsFor(orderId);
         assertEquals(new RecoveryReport.Totals(1, 2, 50_000L, 100_000L, false, 2), totals);
-        assertCheckoutResponse(orderId, retryPaymentId, retry);
-        report.add(orderId, originalPaymentId, retryPaymentId, totals, first, retry);
-        String html = report.render();
-        assertTrue(html.contains(orderId) && html.contains(originalPaymentId.toString())
-                && html.contains(retryPaymentId.toString()) && html.contains("₹1,000"), "Missing duplicate charge");
+        recordVerifiedRetry(orderId, originalPaymentId, retryPaymentId, totals, first, retry);
     }
 
     @Test
@@ -133,13 +131,23 @@ class OrderCrashTest extends CheckoutHarness {
 
     private void recordRecovery(String orderId, UUID paymentId, CheckoutResult first, CheckoutResult retry)
             throws IOException {
-        assertCheckoutResponse(orderId, paymentId, retry);
         int expectedRequests = first.mode() == Mode.CRASH_AFTER_PAYMENT ? 2 : 1;
         var totals = totalsFor(orderId);
         assertEquals(new RecoveryReport.Totals(1, 1, 50_000L, 50_000L, true, expectedRequests), totals);
-        report.add(orderId, paymentId, paymentId, totals, first, retry);
+        recordVerifiedRetry(orderId, paymentId, paymentId, totals, first, retry);
+    }
+
+    private void recordVerifiedRetry(String orderId, UUID paymentId, UUID retryPaymentId,
+                                     RecoveryReport.Totals totals, CheckoutResult first, CheckoutResult retry)
+            throws IOException {
+        assertCheckoutResponse(orderId, retryPaymentId, retry);
+        report.add(orderId, paymentId, retryPaymentId, totals, first, retry);
         String html = report.render();
         assertTrue(html.contains(orderId) && html.contains(paymentId.toString()), "Missing run details");
+        if (totals.charges() == 2) {
+            assertTrue(html.contains(retryPaymentId.toString()) && html.contains("₹1,000"), "Missing duplicate charge");
+        }
+        JUnitTestGenerator.writeIfDoubleCharged(reproducerFile, first.mode(), retry.mode(), totals);
     }
 
     private RecoveryReport.Totals totalsFor(String orderId) {
