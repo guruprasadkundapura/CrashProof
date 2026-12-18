@@ -1,6 +1,6 @@
 package dev.crashproof;
 
-import dev.crashproof.OrderCrashTest.CheckoutResult;
+import dev.crashproof.CheckoutHarness.CheckoutResult;
 import dev.crashproof.support.CheckoutProcess.Mode;
 
 import java.io.IOException;
