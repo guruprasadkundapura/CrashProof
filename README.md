@@ -1,133 +1,121 @@
 # CrashProof
 
-CrashProof stops a Spring Boot checkout process at three points and
-retries the same synthetic ₹500 order in a fresh JVM. It checks that
-PostgreSQL holds one paid order and one matching charge, and that the
-retry succeeds.
+**[Open the live demo](https://crashproof-demo.incredible-dirt.workers.dev/)** · [Run locally](#run-locally) · [Codex evidence pack](docs/codex-evidence-pack.md) · [CI run #6 · 25 tests passed](https://github.com/guruprasadkundapura/CrashProof/actions/runs/50358881927)
 
-The original checkout charged ₹500 twice after a crash between payment
-and saving the payment ID. A second failure left the order paid but
-rejected the retry after a lost confirmation. The
-[evidence log](docs/evidence-log.md) records both failures and their fixes.
+A ₹500 checkout crashes after the payment commits but before the order
+saves the payment ID. The retry succeeds. **Was the customer charged twice?**
 
-## Run the tests
+CrashProof stops a Spring Boot checkout at three points, retries the same
+synthetic order in a fresh JVM and checks what PostgreSQL actually committed.
+In the after-payment case, both versions finish with a paid order. Only the
+version that reuses the order ID as an idempotency key keeps the total at ₹500.
 
-Use JDK 21 and a running Docker engine in the same environment. The Maven
-Wrapper downloads Maven on the first run. On Linux, install `unzip` so the
-wrapper can verify the pinned ZIP archive.
+[![Two after-payment runs. Without a key the retry charges again for a total of ₹1,000. With the order ID as key it reuses the original payment for a total of ₹500.](docs/after-payment.svg)](https://crashproof-demo.incredible-dirt.workers.dev/)
 
-From the repository root in PowerShell with Java and Docker in Ubuntu WSL, run
+## Compare the retries
+
+1. Open the [demo](https://crashproof-demo.incredible-dirt.workers.dev/) and choose **After payment → Broken checkout**.
+2. Select **Replay timeline**. After **JVM crashed** and **Checkout restarted**, look for **Second charge created**. **Run details** shows two different payment IDs.
+3. Select **Fixed checkout** and replay. Look for **Original payment recovered**. The fake service received a second request but returned the first payment ID.
+
+| After payment | Requests | Charges | Total | Payment ID on the order | Rules passed |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Broken checkout | 2 | 2 | ₹1,000 | Second payment | 1/4 |
+| Fixed checkout | 2 | 1 | ₹500 | Original payment | 4/4 |
+
+The hosted page replays four recorded test runs from
+[GitHub Actions #3](https://github.com/guruprasadkundapura/CrashProof/actions/runs/50349894230).
+Playback advances at a fixed pace. The timestamps show measured offsets from
+JVM launch. The page accepts no uploads and starts no processes. Run the
+tests locally to produce new results.
+
+## Run locally
+
+Use **JDK 21**, **Docker** with a running engine, and **unzip** in the same
+Linux or Ubuntu WSL environment. The Maven Wrapper downloads Maven on first
+use. The first build also needs network access for dependencies and container
+images. Testcontainers starts PostgreSQL 17. The test suite starts the fake
+payment service on a random loopback port.
+
+From the repository root, run one of these commands.
+
+**Linux or Ubuntu WSL shell**
+
+```sh
+sh ./mvnw test
+```
+
+**Windows PowerShell with Java and Docker in Ubuntu WSL**
 
 ```powershell
 wsl.exe -d Ubuntu -- sh ./mvnw test
 ```
 
-From a Linux shell in the repository, run `sh ./mvnw test`.
+Open `target/crashproof/index.html` in a browser with JavaScript enabled.
+It works offline. The full suite produces the three fixed scenarios and
+the broken after-payment comparison. To run only the crash and control tests,
+use `sh ./mvnw -Dtest=OrderCrashTest test` in Linux or WSL.
 
-The [test setup](src/test/java/dev/crashproof/TestServices.java) starts a
-disposable PostgreSQL 17 database and a local fake payment server. No
-external database, payment credentials or customer data is needed.
+**Why a green suite includes a broken checkout.** The
+[broken sample](src/test/java/dev/crashproof/support/UnkeyedPaymentClient.java)
+is a deliberate control. Its test passes only if the retry creates two
+distinct charges. The fixed test requires exactly one charge and the
+original payment ID. Each test starts with a fresh synthetic order.
 
-## View the recovery timelines
+## How the crash works
 
-After running the full suite, open `target/crashproof/index.html` in a
-browser with JavaScript enabled. The report works offline. Select a crash
-point at the top to see the timeline, rule results and IDs for that run.
+```text
+JUnit 5 parent ── launches ──► Spring Boot JVM 1 ── halt(137)
+              └── retries ───► Spring Boot JVM 2 ── exit 0
 
-Under **After payment**, select **Broken checkout** or **Fixed checkout**.
-Both runs stop after the first ₹500 charge commits. Both retries exit
-successfully. The payment records reveal the difference.
-
-| Checkout | Payment requests | Charges | Total charged | Payment ID on the order |
-| --- | ---: | ---: | ---: | --- |
-| Broken, without a key | 2 | 2 | ₹1,000 | Second payment |
-| Fixed, using the order ID as the key | 2 | 1 | ₹500 | Original payment |
-
-The [unkeyed client](src/test/java/dev/crashproof/support/UnkeyedPaymentClient.java)
-runs only in the broken sample's two child JVMs. Each sample uses a
-separate synthetic order. The broken sample's JUnit test passes only
-when it reproduces the two distinct charges. Its timeline shows the
-three failed business rules. The fixed test still requires one charge.
-
-The fixed checkout covers all three crash points.
-
-| Crash point | What the retry does | Payment requests across both attempts |
-| --- | --- | --- |
-| Before payment | Resumes the pending order and makes the first charge | 1 |
-| After payment | Sends the same key and recovers the original charge | 2 |
-| After saving PAID | Returns the payment ID saved on the order | 1 |
-
-**Replay timeline** steps through six recorded events at a fixed pace.
-The displayed times are actual offsets from the first JVM launch. The
-test observes the crash when that JVM exits and records the restart when
-it launches the retry. Switching scenarios stops playback. **Run details**
-shows the synthetic order ID and the payment IDs for the selected run.
-
-`OrderCrashTest` clears the previous report when it starts. The report
-includes only retries verified in that invocation. Running a single retry
-test produces a single scenario. Check JUnit output for failures. Maven
-`clean` removes the report and Git ignores it.
-
-## Sample checkout
-
-The [checkout test](src/test/java/dev/crashproof/OrderCheckoutTest.java)
-uses a fresh synthetic order ID and 50,000 paise (₹500).
-
-1. Spring commits a `PENDING` order with no payment ID.
-2. The fake service records the charge and returns a payment UUID over HTTP.
-3. Spring saves the UUID and marks the order `PAID` in a second transaction.
-
-The test reads both tables and expects one paid order and one charge with
-matching order IDs, payment IDs and amounts.
-
-## Verify crash recovery
-
-Run the [crash tests](src/test/java/dev/crashproof/OrderCrashTest.java)
-from PowerShell with Ubuntu WSL.
-
-```powershell
-wsl.exe -d Ubuntu -- sh ./mvnw '-Dtest=OrderCrashTest' test
+Both checkout JVMs use the same services
+  ├── JDBC ──► PostgreSQL / orders
+  └── HTTP ──► fake payment server ──► PostgreSQL / charges
 ```
 
-JUnit keeps PostgreSQL and the fake payment server running while a child JVM
-performs checkout. Each test uses a fresh synthetic order. Only the
-[test launcher](src/test/java/dev/crashproof/support/CheckoutProcess.java)
-can halt the child. It logs the crash point and order ID, plus the payment
-UUID if available, then calls `Runtime.halt(137)`.
+The [test harness](src/test/java/dev/crashproof/CheckoutHarness.java) keeps
+[PostgreSQL and the fake service](src/test/java/dev/crashproof/TestServices.java)
+alive while the [child process](src/test/java/dev/crashproof/support/CheckoutProcess.java)
+logs the selected marker, flushes its output and calls `Runtime.halt(137)`.
+JUnit verifies the exit code, marker and committed rows before launching
+the retry with the same order ID and amount and crash injection disabled.
 
-JUnit verifies the log marker and exit code 137, then reads PostgreSQL.
-It starts a fresh JVM with the same order ID and amount, disables crash
-injection and checks that the retry exits with code 0.
-
-| Crash point | Before retry | After retry in the fixed checkout |
+| Crash point | Durable state before retry | Fixed retry |
 | --- | --- | --- |
-| After the order commits, before payment | `PENDING`, no payment ID, zero charges | `PAID`, one ₹500 charge with a matching payment ID |
-| After payment, before saving the payment ID | `PENDING`, no payment ID, one ₹500 charge | `PAID`, still one ₹500 charge with the original payment ID |
-| After saving `PAID`, before returning success | `PAID`, one matching ₹500 charge | Checkout returns the saved payment ID and leaves the order and charge unchanged |
+| Before payment | `PENDING`, no charges | Resume the order and charge once. |
+| After payment | `PENDING`, one charge, no payment ID on the order | Send the same key and recover the first payment ID. |
+| After saving `PAID` | `PAID`, one matching charge, confirmation lost | Return the saved ID without another payment request. |
 
-For a `PENDING` order, checkout uses the order ID as the payment
-idempotency key. If the fake service already recorded the charge, it
-returns the original payment UUID. For a `PAID` order, checkout returns
-the UUID saved in PostgreSQL without calling the fake service again.
-Both paths reject a changed amount before sending a payment request.
-The checkout tests count requests per order to verify this behavior.
+The [order repository](src/main/java/dev/crashproof/order/OrderRepository.java)
+commits the pending order and the paid update in separate transactions.
+The [fake server](src/test/java/dev/crashproof/support/FakePaymentServer.java)
+commits a charge independently before replying. A checkout rollback cannot
+undo that charge. PostgreSQL enforces a unique payment key. Reusing a key
+with a different order or amount returns HTTP 409. The checkout also rejects
+amount changes before calling the service.
 
-A separate control verifies that checkout without a crash exits with code 0
-and creates one paid order with one matching charge.
+## Generated JUnit test
 
-## Fake payments
+When the [crash tests](src/test/java/dev/crashproof/OrderCrashTest.java)
+verify the unkeyed double charge, the
+[generator](src/test/java/dev/crashproof/JUnitTestGenerator.java) writes
+`target/crashproof/DoubleChargeReproTest.java` beside the report.
+The [template](src/test/resources/double-charge-test.java.template) uses the
+project's `CheckoutHarness`, creates a fresh order and asserts **one**
+committed charge. This assertion is designed to fail on the broken sample.
 
-The [fake service](src/test/java/dev/crashproof/support/FakePaymentServer.java)
-runs only in tests and listens on a random port on `127.0.0.1`. A synthetic
-`POST /charges/ORD-001` with the plain text body `50000` represents ₹500
-in paise. The service commits a row to `charges` before responding with
-HTTP 201 and the payment UUID.
+The generated source stays outside Maven's test tree. The
+[workflow](.github/workflows/ci.yml) tests the generator and uploads only
+the HTML report. Each invocation of `OrderCrashTest` clears its previous
+outputs. Running only fixed scenarios leaves no reproducer.
 
-Rolling back the caller's transaction leaves the charge intact. PostgreSQL
-enforces uniqueness on `charges.idempotency_key`. A repeated `Idempotency-Key`
-with the same order ID and amount returns the original HTTP 201 response.
-Reusing a key with a different order or amount returns HTTP 409.
+## Scope and evidence
 
-The [fake payment tests](src/test/java/dev/crashproof/FakePaymentServerTest.java)
-also send requests without a key to demonstrate the original failure mode.
-Each unkeyed request creates a new charge.
+CrashProof exercises one built-in checkout, one crash per run and one
+sequential retry. It uses synthetic orders and fake payments throughout.
+Concurrent retries, payment-provider outages and arbitrary applications
+are outside this experiment.
+
+The [Codex evidence pack](docs/codex-evidence-pack.md) connects decisions
+to tests, commits and CI runs. The [experiment log](docs/evidence-log.md)
+records the original failures, the fixes and the checks that followed.

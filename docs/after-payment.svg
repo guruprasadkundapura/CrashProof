@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="408" viewBox="0 0 1056 408"
+     role="img" aria-labelledby="title desc">
+  <title id="title">Retrying a ₹500 checkout after the payment commits</title>
+  <desc id="desc">Two recorded checkouts from CI run 3. Each first JVM exits after one charge.
+    The new JVM sends another request. Without a key it creates another charge and the total
+    is ₹1,000. With the order ID as key it reuses the first payment and the total is ₹500.
+    Labels show elapsed time in seconds. The events are spaced evenly for comparison.</desc>
+  <style>
+    text { font-family: "Segoe UI", "DejaVu Sans", sans-serif; fill: #142138 }
+    .phase { fill: #ffffff; font-size: 18px; font-weight: 700 }
+    .title { font-size: 22px; font-weight: 700 }
+    .note { font-size: 17px; fill: #485b74 }
+    .step { font-size: 17px; font-weight: 600 }
+    .time { font-family: Consolas, "DejaVu Sans Mono", monospace; font-size: 16px; fill: #485b74 }
+    .bad { fill: #ab1f39 }
+    .good { fill: #07694e }
+    .stop { fill: #984609 }
+    .track { stroke: #98aaca; stroke-width: 3; fill: none }
+    .dot { fill: #2854d7; stroke: #fff; stroke-width: 3 }
+  </style>
+  <rect width="1056" height="408" rx="16" fill="#f4f7fc"/>
+  <path d="M16 0H1040Q1056 0 1056 16V54H0V16Q0 0 16 0Z" fill="#142138"/>
+  <g text-anchor="middle">
+    <text class="phase" x="256" y="34">First JVM · checkout</text>
+    <text class="phase" x="784" y="34">Fresh JVM · retry</text>
+  </g>
+  <path d="M512 12V42" stroke="#7b8eac" stroke-width="2"/>
+  <rect x="14" y="66" width="1028" height="144" rx="10" fill="#fff"/>
+  <rect x="14" y="220" width="1028" height="144" rx="10" fill="#fff"/>
+  <path d="M512 65V365" stroke="#b4c3db" stroke-width="2" stroke-dasharray="5 5"/>
+  <g id="broken">
+    <text x="34" y="99" class="title bad">Broken checkout</text>
+    <text x="259" y="98" class="note">No payment key</text>
+    <text x="1020" y="99" text-anchor="end" class="title bad">2 charges · ₹1,000</text>
+    <path class="track" d="M96 128H485M539 128H958"/>
+    <path d="M601 128H958" stroke="#b21e2d" stroke-width="3"/>
+    <circle class="dot" cx="96" cy="128" r="8"/>
+    <circle class="dot" cx="266" cy="128" r="8"/>
+    <path d="M425 116L437 128L425 140L413 128Z" fill="#b6530a" stroke="#fff" stroke-width="2"/>
+    <circle class="dot" cx="601" cy="128" r="8"/>
+    <circle cx="778" cy="128" r="10" fill="#b21e2d" stroke="#fff" stroke-width="2"/>
+    <path d="M773 128H783M778 123V133" stroke="#fff" stroke-width="2.5"/>
+    <circle cx="958" cy="128" r="8" fill="#b21e2d" stroke="#fff" stroke-width="3"/>
+    <g text-anchor="middle">
+      <g class="step">
+        <text x="96" y="163">Pending</text>
+        <text x="266" y="163">Charge ₹500</text>
+        <text x="425" y="163" class="stop">Exit 137</text>
+        <text x="601" y="163">Restart</text>
+        <text x="778" y="163" class="bad">Charge again</text>
+        <text x="958" y="163">Paid</text>
+      </g>
+      <g class="time">
+        <text x="96" y="189">1.805s</text>
+        <text x="266" y="189">2.001s</text>
+        <text x="425" y="189">2.030s</text>
+        <text x="601" y="189">2.033s</text>
+        <text x="778" y="189">3.955s</text>
+        <text x="958" y="189">3.958s</text>
+      </g>
+    </g>
+  </g>
+  <g id="fixed">
+    <text x="34" y="253" class="title good">Fixed checkout</text>
+    <text x="259" y="252" class="note">Order ID as key</text>
+    <text x="1020" y="253" text-anchor="end" class="title good">1 charge · ₹500</text>
+    <path class="track" d="M96 282H485M539 282H958"/>
+    <path d="M601 282H958" stroke="#087453" stroke-width="3"/>
+    <circle class="dot" cx="96" cy="282" r="8"/>
+    <circle class="dot" cx="266" cy="282" r="8"/>
+    <path d="M425 270L437 282L425 294L413 282Z" fill="#b6530a" stroke="#fff" stroke-width="2"/>
+    <circle class="dot" cx="601" cy="282" r="8"/>
+    <circle cx="778" cy="282" r="10" fill="#087453" stroke="#fff" stroke-width="2"/>
+    <path d="M773 282L777 286L783 278" stroke="#fff" stroke-width="2.5" fill="none"/>
+    <circle cx="958" cy="282" r="8" fill="#087453" stroke="#fff" stroke-width="3"/>
+    <g text-anchor="middle">
+      <g class="step">
+        <text x="96" y="317">Pending</text>
+        <text x="266" y="317">Charge ₹500</text>
+        <text x="425" y="317" class="stop">Exit 137</text>
+        <text x="601" y="317">Restart</text>
+        <text x="778" y="317" class="good">Reuse payment</text>
+        <text x="958" y="317">Paid</text>
+      </g>
+      <g class="time">
+        <text x="96" y="343">1.776s</text>
+        <text x="266" y="343">1.947s</text>
+        <text x="425" y="343">1.964s</text>
+        <text x="601" y="343">1.968s</text>
+        <text x="778" y="343">3.793s</text>
+        <text x="958" y="343">3.798s</text>
+      </g>
+    </g>
+  </g>
+  <text x="528" y="392" text-anchor="middle" class="note">CI run #3 · Times are offsets from launch. Event spacing is schematic.</text>
+</svg>
